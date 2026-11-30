@@ -23,6 +23,7 @@ from vjoy_output import BUTTON_HIGH, BUTTON_LOW, BUTTON_MODES, VJoyOutput, VJoyU
 FROZEN = getattr(sys, "frozen", False)
 APP_DIRECTORY = Path(sys.executable).parent if FROZEN else Path(__file__).parent
 from vjoy_setup import install_vjoy
+from update_check import APP_VERSION, check_release
 
 SETTINGS = (Path(os.environ["LOCALAPPDATA"]) / "FrSky Bluetooth Trainer" / "config.xml"
             if FROZEN else APP_DIRECTORY / "config.xml")
@@ -157,6 +158,7 @@ def load_settings(path):
         "last": root.get("last-transmitter", ""),
         "last_simulator": int(root.get("last-simulator", "0")),
         "start_in_tray": root.get("start-in-tray", "false") == "true",
+        "include_prereleases": root.get("include-prereleases", "false") == "true",
         "auto_launch": root.get("auto-launch", "false") == "true",
         "auto_launch_at_login": root.get("auto-launch-at-login", "false") == "true",
         "senders": senders,
@@ -170,6 +172,7 @@ def save_settings(path, settings):
         "last-transmitter": settings.get("last", ""),
         "last-simulator": str(settings.get("last_simulator", 0)),
         "start-in-tray": "true" if settings.get("start_in_tray", False) else "false",
+        "include-prereleases": "true" if settings.get("include_prereleases") else "false",
         "auto-launch": "true" if settings.get("auto_launch") else "false",
         "auto-launch-at-login": "true" if settings.get("auto_launch_at_login") else "false",
     })
@@ -432,12 +435,12 @@ class BluetoothWorker:
                     delay = 1 if service_retry else min(failures * 2, 6)
                     self.events.put(("diagnostic", message("{phase}: {error}", phase=message(phase), error=message(str(error) or type(error).__name__))))
                     reason = {
-                        "Sendersuche": "Sender noch nicht gefunden.",
-                        "Trainerdienst": "Trainerdienst noch nicht erreichbar.",
-                        "Steuerdaten": "Warte auf gültige Steuerdaten.",
-                        "Laufende Verbindung": "Bluetooth-Verbindung unterbrochen.",
+                        "Sendersuche": "Sender noch nicht gefunden. Schalte ihn ein und aktiviere Trainer → Bluetooth → Schüler (Slave).",
+                        "Trainerdienst": "Sender gefunden, Trainerdienst noch nicht erreichbar. Windows benötigt manchmal mehrere Versuche.",
+                        "Steuerdaten": "Bluetooth verbunden, aber keine gültigen Steuerdaten. Prüfe Trainer → Bluetooth → Schüler (Slave) am Sender.",
+                        "Laufende Verbindung": "Bluetooth-Verbindung unterbrochen. Die App verbindet sich automatisch erneut.",
                     }[phase]
-                    hint = " Prüfe den Bluetooth-Schülermodus." if failures >= 3 else ""
+                    hint = " Falls es weiter dauert, trenne andere Bluetooth-Trainer-Apps vom Sender." if failures >= 3 else ""
                     self.events.put(("progress", message("{reason} Automatischer Versuch {attempt} in {delay} s.{hint}",
                                                                reason=message(reason), attempt=failures + 1, delay=delay, hint=message(hint))))
                     await asyncio.sleep(delay)
@@ -452,6 +455,8 @@ class Application:
         self.events = queue.SimpleQueue()
         self.worker = BluetoothWorker(self.events)
         self.closing = False
+        self.update_dialog = None
+        self.update_busy = False
         self.setup_dialog = None
         self.setup_busy = False
         self.setup_cancel = threading.Event()
@@ -1597,6 +1602,13 @@ class Application:
         dialog.transient(self.root)
         panel = ttk.Frame(dialog, padding=16)
         panel.pack(fill="both", expand=True)
+        toolbar = ttk.Frame(panel)
+        toolbar.pack(fill="x", pady=(0, 10))
+        ttk.Button(toolbar, text=self.tr("Nach Updates suchen"),
+                   command=partial(self.show_updates, dialog)).pack(side="left")
+        ttk.Button(toolbar, text=self.tr("Projekt auf GitHub"),
+                   command=self.open_project).pack(side="left", padx=6)
+        ttk.Button(toolbar, text=self.tr("Schließen"), command=dialog.destroy).pack(side="right")
         headings = ("So funktioniert es", "vJoy installieren", "Sender vorbereiten", "Am PC verbinden", "Simulator einrichten")
         for heading, step in zip(headings, LANGUAGE_CATALOG[self.language]["help"]):
             ttk.Label(panel, text=self.tr(heading), font=("Segoe UI", 10, "bold")).pack(anchor="w")
@@ -1614,15 +1626,81 @@ class Application:
             elif heading == "Sender vorbereiten":
                 ttk.Button(panel, text=self.tr("ETHOS-Handbuch: Bluetooth-Trainer"),
                            command=lambda: webbrowser.open(TRAINER_MANUAL)).pack(anchor="w", pady=(0, 8))
-        ttk.Label(panel, text=self.tr("Unabhängiges Community-Projekt. Quellcode und Fehlermeldungen findest du auf GitHub."),
-                  wraplength=430, justify="left").pack(anchor="w", pady=(8, 4))
-        project = ttk.Frame(panel)
-        project.pack(fill="x")
-        ttk.Button(project, text=self.tr("Projekt auf GitHub"), command=self.open_project).pack(side="left")
-        ttk.Button(project, text=self.tr("Schließen"), command=dialog.destroy).pack(side="right")
         dialog.bind("<Escape>", lambda _: dialog.destroy())
         dialog.grab_set()
         dialog.focus_set()
+
+    def show_updates(self, parent):
+        if self.update_dialog is not None and self.update_dialog.winfo_exists():
+            self.update_dialog.lift()
+            return
+        dialog = self.update_dialog = tk.Toplevel(parent)
+        dialog.title(self.tr("Nach Updates suchen"))
+        dialog.transient(parent)
+        dialog.resizable(False, False)
+        def dismiss():
+            dialog.destroy()
+            parent.grab_set()
+            parent.focus_set()
+
+        panel = ttk.Frame(dialog, padding=16)
+        panel.pack(fill="both", expand=True)
+        ttk.Label(panel, text=self.tr(message("Installierte Version: {version}", version=APP_VERSION))).pack(anchor="w")
+        self.update_preview = tk.BooleanVar(value=self.settings.get("include_prereleases", False))
+        def save_preview():
+            self.settings["include_prereleases"] = self.update_preview.get()
+            self.save()
+        self.update_preview_button = ttk.Checkbutton(panel, text=self.tr("Vorabversionen berücksichtigen"),
+                                                     variable=self.update_preview, command=save_preview)
+        self.update_preview_button.pack(anchor="w", pady=8)
+        ttk.Label(panel, text=self.tr("Die Prüfung fragt GitHub ab. Versionshinweise und Downloads öffnen sich im Browser."),
+                  wraplength=430).pack(anchor="w")
+        self.update_result = tk.StringVar(value="")
+        ttk.Label(panel, textvariable=self.update_result, wraplength=430).pack(anchor="w", pady=8)
+        self.update_link = ttk.Button(panel, text=self.tr("Versionshinweise und Download"), state="disabled")
+        self.update_link.pack(anchor="w")
+        self.update_button = ttk.Button(panel, text=self.tr("Jetzt prüfen"), command=self.start_update_check)
+        self.update_button.pack(side="left", pady=(12, 0))
+        ttk.Button(panel, text=self.tr("Schließen"), command=dismiss).pack(side="right", pady=(12, 0))
+        self.update_button.state(["disabled" if self.update_busy else "!disabled"])
+        self.update_preview_button.state(["disabled" if self.update_busy else "!disabled"])
+        dialog.protocol("WM_DELETE_WINDOW", dismiss)
+        dialog.bind("<Escape>", lambda _: dismiss())
+        dialog.grab_set()
+        dialog.focus_set()
+
+    def start_update_check(self):
+        if self.update_busy:
+            return
+        self.update_busy = True
+        self.update_button.state(["disabled"])
+        self.update_preview_button.state(["disabled"])
+        self.update_link.state(["disabled"])
+        self.update_result.set(self.tr("Updates werden geprüft …"))
+        include_preview = self.update_preview.get()
+        def run():
+            try:
+                result = check_release(include_preview)
+                self.events.put(("update_result", (result, None)))
+            except Exception:
+                self.events.put(("update_result", (None, "Die Updateprüfung ist fehlgeschlagen. Prüfe deine Internetverbindung oder versuche es später erneut.")))
+        threading.Thread(target=run, daemon=True).start()
+
+    def finish_update_check(self, value):
+        self.update_busy = False
+        if self.update_dialog is None or not self.update_dialog.winfo_exists():
+            return
+        self.update_button.state(["!disabled"])
+        self.update_preview_button.state(["!disabled"])
+        release, error = value
+        if error:
+            self.update_result.set(self.tr(error))
+        elif release:
+            self.update_result.set(self.tr(message("Neue Version verfügbar: {version}", version=release["tag_name"])))
+            self.update_link.configure(command=lambda: webbrowser.open(release["html_url"]))
+            self.update_link.state(["!disabled"])
+        else:
+            self.update_result.set(self.tr("Keine neuere Version für die gewählte Auswahl verfügbar."))
 
     def diagnostic_lines(self):
         lines = []
@@ -1699,7 +1777,9 @@ class Application:
             kind, value = self.events.get_nowait()
             if self.closing:
                 continue
-            if kind.startswith("setup_"):
+            if kind == "update_result":
+                self.finish_update_check(value)
+            elif kind.startswith("setup_"):
                 self.handle_setup_event(kind, value)
             elif kind == "tray_open":
                 self.root.deiconify()

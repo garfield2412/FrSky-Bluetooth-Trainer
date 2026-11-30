@@ -68,10 +68,18 @@ The initial availability check loads the vJoy interface without acquiring a devi
 
 ## Release build
 
-Install requirements-build.txt on Windows x64 with Python 3.14. Run `python scripts/build_release.py --version 0.1.0`. PyInstaller creates a windowed single-file EXE with logos and translations, extracts Tcl/Tk resource ZIPs when supplied by the Python installation, runs the EXE resource/Tk smoke test, then packages it with the README and creates a SHA-256 checksum. Use --output-dir to build beside a running copy without replacing it. User settings are excluded. The build retains Pillow PNG, ICO and BMP plugins for logos and Windows icons. Unused image plugins, AVIF/WebP codecs, color management and FreeType extensions are excluded. The frozen smoke test loads both logos and renders all three tray states, including ICO/BMP encoding and decoding.
+Install requirements-build.txt on Windows x64 with Python 3.14. Run `python scripts/build_release.py --version 0.1.0`. PyInstaller creates a windowed single-file EXE with logos and translations, extracts Tcl/Tk resource ZIPs when supplied by the Python installation, runs the EXE resource/Tk smoke test, then packages it with the README and MIT license and creates a SHA-256 checksum. Use --output-dir to build beside a running copy without replacing it. User settings are excluded. The build retains Pillow PNG, ICO and BMP plugins for logos and Windows icons. Unused image plugins, AVIF/WebP codecs, color management and FreeType extensions are excluded. The frozen smoke test loads both logos and renders all three tray states, including ICO/BMP encoding and decoding.
 
 The Windows release workflow runs on version tags or manual dispatch for an existing tag. It builds the archive and checksum on Windows and creates a draft prerelease. Review docs/RELEASE_NOTES.md and complete hardware and clean-Windows verification before publishing. The frozen autostart command uses sys.executable. The single-instance mutex is shared with source launches.
 
 ## README screenshots
 
 Images in docs/images show the English GUI with isolated example transmitter data. They illustrate the main window and channel mapping dialog. Refresh these captures when the corresponding layout changes.
+
+## Connection guidance and update checks
+
+Retry messages identify discovery, GATT service opening, missing valid trainer data and an interrupted running connection. They explain automatic retry and suggest the radio Bluetooth Slave setting or disconnecting competing trainer apps after repeated failures. Existing neutralization and retry timing are preserved.
+
+The localized Help window keeps its setup guide brief and places Check for updates, Project on GitHub and Close above the guide. The update dialog is a child of Help. It takes the Tk grab while open and returns it to Help when dismissed. Only Check now makes an unauthenticated HTTPS request to the GitHub releases API on a daemon thread. Results reach Tk through the existing event queue. A ten-second timeout applies per request, with up to ten pages of 100 releases. Drafts are excluded and prereleases require the persisted include-prereleases config attribute (default false). Numeric vMAJOR.MINOR.PATCH tags are compared, and the highest newer version links to the repository release page in the browser. Closing the dialog or application safely discards late UI results. Source checkouts use the latest baseline version in update_check.py. Frozen builds read app-version.txt generated from the build --version argument.
+
+Verify stable/prerelease filtering, numeric ordering, draft exclusion, malformed tags, network failure, legacy config defaults and preference round trips with mocked API responses. Check the dialog in German, English and French.

@@ -40,6 +40,9 @@ excluded_modules = [
 ]
 for module in excluded_modules:
     command.extend(("--exclude-module", module))
+version_resource = build / "app-version.txt"
+version_resource.write_text(args.version, encoding="utf-8")
+command.extend(("--add-data", f"{version_resource}:."))
 for resource in ("languages.json", "frsky-logo.png", "ethos-logo.png"):
     command.extend(("--add-data", f"{root / resource}:."))
 # Recent Windows Python builds ship Tcl/Tk scripts in ZIP archives.
@@ -68,6 +71,7 @@ archive = output_dir / f"FrSky-Bluetooth-Trainer-v{args.version}-Windows-x64.zip
 with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as output:
     output.write(exe, exe.name)
     output.write(root / "README.md", "README.md")
+    output.write(root / "LICENSE", "LICENSE")
 digest = hashlib.sha256(archive.read_bytes()).hexdigest()
 archive.with_suffix(".zip.sha256").write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
 print(archive)

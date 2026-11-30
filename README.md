@@ -26,6 +26,8 @@ The EXE saves settings in `%LOCALAPPDATA%/FrSky Bluetooth Trainer/config.xml`. O
 
 If vJoy is missing, the app offers **Install vJoy**, **Open download page** and **Later**. Install vJoy downloads the pinned BRUNNER v2.2.2.0 installer (5.3 MB), verifies its SHA-256 checksum and requests Windows administrator permission. After setup, the app checks the driver again. Configure device 1 before connecting. You can reopen setup from Help.
 
+Use **Check for updates** at the top of **Help**, then click **Check now** to check GitHub on demand. **Include prereleases** is optional and saved locally. Available updates link to release notes and downloads in your browser.
+
 ## Install from source
 
 You need Windows 10 or 11 on an x64 PC with Bluetooth LE, a FrSky radio with Bluetooth trainer mode, and vJoy.
